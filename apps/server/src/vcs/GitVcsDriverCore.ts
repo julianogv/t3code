@@ -6208,14 +6208,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   // Stage reads and writes run from the root, where unmerged paths are repository-relative.
-  const readMergeRepositoryRoot = Effect.fn("readMergeRepositoryRoot")(function* (
-    operation: string,
-    cwd: string,
-  ) {
-    const root = (yield* runGitStdout(`GitVcsDriver.${operation}.repositoryRoot`, cwd, [
-      "rev-parse",
-      "--show-toplevel",
-    ])).replace(/\n$/, "");
+  // The prefix is cwd's place in the repository: conflicts outside it are outside the workspace.
+  const readMergeScope = Effect.fn("readMergeScope")(function* (operation: string, cwd: string) {
+    const [root = "", prefix = ""] = (yield* runGitStdout(
+      `GitVcsDriver.${operation}.repositoryRoot`,
+      cwd,
+      ["rev-parse", "--show-toplevel", "--show-prefix"],
+    )).split("\n");
     if (root.length === 0) {
       return yield* mergeConflictError(
         operation,
@@ -6223,7 +6222,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "Could not resolve the Git repository root.",
       );
     }
-    return root;
+    return { root, prefix };
+  });
+
+  const readScopedUnmergedStages = Effect.fn("readScopedUnmergedStages")(function* (
+    operation: string,
+    cwd: string,
+    relativePath: string,
+  ) {
+    const { root, prefix } = yield* readMergeScope(operation, cwd);
+    // Index paths are normalized, so the exact match in readUnmergedStages rules out "..".
+    if (!relativePath.startsWith(prefix)) {
+      return yield* mergeConflictError(
+        operation,
+        cwd,
+        `'${relativePath}' is outside the workspace.`,
+      );
+    }
+    const stages = yield* readUnmergedStages(operation, root, relativePath);
+    return { root, stages };
   });
 
   const readUnmergedStages = Effect.fn("readUnmergedStages")(function* (
@@ -6294,7 +6311,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
       { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
     );
-    const paths = [...new Set(stdout.split("\0").filter((file) => file.length > 0))];
+    const { prefix } = yield* readMergeScope("getMergeConflicts", input.cwd);
+    const paths = [
+      ...new Set(stdout.split("\0").filter((file) => file.length > 0 && file.startsWith(prefix))),
+    ];
     const heads = [
       ["merge", "MERGE_HEAD"],
       ["rebase", "REBASE_HEAD"],
@@ -6331,8 +6351,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const getMergeConflictFile = Effect.fn("getMergeConflictFile")(function* (
     input: ReviewMergeConflictFileInput,
   ) {
-    const root = yield* readMergeRepositoryRoot("getMergeConflictFile", input.cwd);
-    const stages = yield* readUnmergedStages("getMergeConflictFile", root, input.path);
+    const { root, stages } = yield* readScopedUnmergedStages(
+      "getMergeConflictFile",
+      input.cwd,
+      input.path,
+    );
     const readStage = (stage: number) => {
       const entry = stages.get(stage);
       if (!entry) return Effect.succeed(null);
@@ -6365,9 +6388,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolveMergeConflict = Effect.fn("resolveMergeConflict")(function* (
     input: ReviewResolveMergeConflictInput,
   ) {
-    const root = yield* readMergeRepositoryRoot("resolveMergeConflict", input.cwd);
-    // Only an unmerged regular file may be written, which also keeps the path inside the repository.
-    yield* readUnmergedStages("resolveMergeConflict", root, input.path);
+    // Only an unmerged regular file inside the workspace may be written.
+    const { root } = yield* readScopedUnmergedStages("resolveMergeConflict", input.cwd, input.path);
     const target = path.join(root, input.path);
     if (!isPathWithinRoot(root, target)) {
       return yield* mergeConflictError(

@@ -12939,6 +12939,7 @@ it.layer(layerTest)("merge conflict resolution", (it) => {
       const path = yield* Path.Path;
       const { initialBranch } = yield* initRepoWithCommit(cwd);
       yield* writeTextFile(cwd, "src/app.txt", "one\ntwo\nthree\n");
+      yield* writeTextFile(cwd, "docs/notes.txt", "notes\n");
       yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "base"]);
       yield* git(cwd, ["checkout", "-b", "feature/theirs"]);
@@ -12971,6 +12972,17 @@ it.layer(layerTest)("merge conflict resolution", (it) => {
           theirs: "one\nTWO from theirs\nthree\n",
         },
       );
+
+      const sibling = path.join(cwd, "docs");
+      assert.deepStrictEqual(
+        (yield* driver.getMergeConflicts({ cwd: sibling })).paths,
+        [],
+        "Expected conflicts outside the workspace directory to be hidden",
+      );
+      const escaped = yield* Effect.flip(
+        driver.resolveMergeConflict({ cwd: sibling, path: "src/app.txt", contents: "x\n" }),
+      );
+      assert.include(escaped.detail, "outside the workspace");
 
       const outside = yield* Effect.flip(
         driver.resolveMergeConflict({ cwd, path: "README.md", contents: "overwritten\n" }),
