@@ -121,3 +121,38 @@ export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
 
 export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);
 export type ReviewDiffPreviewError = typeof ReviewDiffPreviewError.Type;
+
+export const ReviewMergeConflictsInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type ReviewMergeConflictsInput = typeof ReviewMergeConflictsInput.Type;
+
+export const ReviewMergeConflictsResult = Schema.Struct({
+  operation: Schema.NullOr(Schema.Literals(["merge", "rebase", "cherry-pick", "revert"])),
+  oursLabel: Schema.String,
+  theirsLabel: Schema.String,
+  /** Unmerged paths, relative to the repository root. */
+  paths: Schema.Array(Schema.String),
+});
+export type ReviewMergeConflictsResult = typeof ReviewMergeConflictsResult.Type;
+
+export const ReviewMergeConflictFileInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: Schema.NonEmptyString,
+});
+export type ReviewMergeConflictFileInput = typeof ReviewMergeConflictFileInput.Type;
+
+/** Index stages 1–3 of an unmerged path; null when that side has no version of the file. */
+export const ReviewMergeConflictFileResult = Schema.Struct({
+  base: Schema.NullOr(Schema.String),
+  ours: Schema.NullOr(Schema.String),
+  theirs: Schema.NullOr(Schema.String),
+});
+export type ReviewMergeConflictFileResult = typeof ReviewMergeConflictFileResult.Type;
+
+export const ReviewResolveMergeConflictInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: Schema.NonEmptyString,
+  contents: Schema.String,
+});
+export type ReviewResolveMergeConflictInput = typeof ReviewResolveMergeConflictInput.Type;

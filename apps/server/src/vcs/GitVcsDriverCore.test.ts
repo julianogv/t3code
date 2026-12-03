@@ -12929,3 +12929,74 @@ it.layer(layerTest)("resolveBranchName", (it) => {
     }),
   );
 });
+
+it.layer(layerTest)("merge conflict resolution", (it) => {
+  it.effect("reads the three stages of a conflicted file and stages its resolution", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* writeTextFile(cwd, "src/app.txt", "one\ntwo\nthree\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "base"]);
+      yield* git(cwd, ["checkout", "-b", "feature/theirs"]);
+      yield* writeTextFile(cwd, "src/app.txt", "one\nTWO from theirs\nthree\n");
+      yield* git(cwd, ["commit", "-am", "theirs"]);
+      yield* git(cwd, ["checkout", initialBranch]);
+      yield* writeTextFile(cwd, "src/app.txt", "one\ntwo from ours\nthree\n");
+      yield* git(cwd, ["commit", "-am", "ours"]);
+      yield* driver.execute({
+        operation: "GitVcsDriver.test.merge",
+        cwd,
+        args: ["merge", "feature/theirs"],
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+      });
+
+      const nested = path.join(cwd, "src");
+      const conflicts = yield* driver.getMergeConflicts({ cwd: nested });
+      assert.deepStrictEqual(conflicts, {
+        operation: "merge",
+        oursLabel: initialBranch,
+        theirsLabel: "feature/theirs",
+        paths: ["src/app.txt"],
+      });
+      assert.deepStrictEqual(
+        yield* driver.getMergeConflictFile({ cwd: nested, path: "src/app.txt" }),
+        {
+          base: "one\ntwo\nthree\n",
+          ours: "one\ntwo from ours\nthree\n",
+          theirs: "one\nTWO from theirs\nthree\n",
+        },
+      );
+
+      const outside = yield* Effect.flip(
+        driver.resolveMergeConflict({ cwd, path: "README.md", contents: "overwritten\n" }),
+      );
+      assert.include(outside.detail, "has no unresolved conflict");
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "README.md")),
+        "# test\n",
+        "Expected a path without a conflict to stay untouched",
+      );
+
+      yield* driver.resolveMergeConflict({
+        cwd: nested,
+        path: "src/app.txt",
+        contents: "one\nmerged\nthree\n",
+      });
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "src/app.txt")),
+        "one\nmerged\nthree\n",
+      );
+      assert.deepStrictEqual(
+        (yield* driver.getMergeConflicts({ cwd })).paths,
+        [],
+        "Expected the resolved file to leave the unmerged list",
+      );
+      assert.strictEqual(yield* git(cwd, ["diff", "--cached", "--name-only"]), "src/app.txt");
+    }),
+  );
+});

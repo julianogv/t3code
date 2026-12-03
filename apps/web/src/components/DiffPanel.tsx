@@ -9,6 +9,7 @@ import {
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthFilesystemWriteScope,
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
@@ -19,6 +20,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   Columns2Icon,
+  SquareSplitHorizontalIcon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
   PilcrowIcon,
@@ -92,6 +94,8 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { DiffFileTree } from "./diffs/DiffFileTree";
+import { IdeDiffFilePane } from "./diffs/ide/IdeDiffFilePane";
+import { ConflictBadge, useMergeConflicts } from "./diffs/ide/IdeMergeFilePane";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
@@ -121,6 +125,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
+import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
@@ -152,6 +157,7 @@ const THREAD_FOLDER = "__thread_folder__";
 const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object.freeze([]);
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
+const DIFF_IDE_VIEWER_STORAGE_KEY = "t3code.diffIdeViewer";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
@@ -215,6 +221,7 @@ function DiffFileHeaderSuffix({
   error,
   truncated,
   onRetry,
+  conflicted,
 }: {
   filePath: string;
   workspaceRoot: string | undefined;
@@ -222,9 +229,11 @@ function DiffFileHeaderSuffix({
   error: boolean;
   truncated: boolean;
   onRetry: (path: string) => void;
+  conflicted: boolean;
 }) {
   return (
     <>
+      {conflicted ? <ConflictBadge /> : null}
       <span data-diff-copy-path className="inline-flex">
         <DiffFilePathCopyButton filePath={filePath} workspaceRoot={workspaceRoot} />
       </span>
@@ -270,6 +279,12 @@ export default function DiffPanel({
     Schema.Boolean,
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
+  const [ideViewer, setIdeViewer] = useLocalStorage(
+    DIFF_IDE_VIEWER_STORAGE_KEY,
+    false,
+    Schema.Boolean,
+  );
+  const [ideFilePath, setIdeFilePath] = useState<string | null>(null);
   const [baseRefQuery, setBaseRefQuery] = useState("");
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
@@ -289,6 +304,10 @@ export default function DiffPanel({
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);
   const { canReadFiles } = fileAccess;
+  const canWriteFiles = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthFilesystemWriteScope,
+  );
   const activeProjectId = activeThread?.projectId ?? null;
   const activeProject = useProject(
     activeThread && activeProjectId
@@ -542,6 +561,18 @@ export default function DiffPanel({
           ? "commit"
           : "branch-range"),
   );
+  // Unmerged files live in the working tree, which both non-commit sources show.
+  const mergeTarget =
+    activeThread && activeCwd && selectedGitSource && selectedGitSource.kind !== "commit"
+      ? {
+          environmentId: activeThread.environmentId,
+          cwd: activeCwd,
+          revision: selectedGitSource.diffHash,
+          canWrite: canWriteFiles,
+        }
+      : null;
+  const mergeConflicts = useMergeConflicts(mergeTarget);
+  const conflictedPaths = new Set(mergeConflicts.conflicts?.paths);
   const comparisonHeadRef =
     selectedGitSource?.headRef ??
     (gitRepository === null ? gitStatusQuery.data?.refName : null) ??
@@ -1576,10 +1607,13 @@ export default function DiffPanel({
             aria-label={gt`Diff layout`}
             className="shrink-0"
             variant="segmented"
-            value={[diffLayout]}
+            value={[ideViewer ? "ide" : diffLayout]}
             onValueChange={(value) => {
               const next = value[0];
-              if (next === "stacked" || next === "split") {
+              if (next === "ide") {
+                setIdeViewer(true);
+              } else if (next === "stacked" || next === "split") {
+                setIdeViewer(false);
                 updateClientSettings({ diffLayout: next });
               }
             }}
@@ -1589,6 +1623,9 @@ export default function DiffPanel({
             </Toggle>
             <Toggle aria-label={gt`Split diff view`} value="split">
               <Columns2Icon className="size-3.5" />
+            </Toggle>
+            <Toggle aria-label={gt`Side-by-side file viewer`} value="ide">
+              <SquareSplitHorizontalIcon className="size-3.5" />
             </Toggle>
           </ToggleGroup>
         </span>
@@ -1781,116 +1818,160 @@ export default function DiffPanel({
               </div>
             ) : lazySource || renderablePatch?.kind === "files" ? (
               <div className="flex min-h-0 flex-1 overflow-hidden">
-                <div
-                  className="min-h-0 min-w-0 flex-1"
-                  onClickCapture={(event) => {
-                    const action = getDiffHeaderClickAction(event.nativeEvent);
-                    if (action?.type === "open") openDiffFile(action.filePath);
-                    else if (action?.type === "toggle") toggleDiffFileCollapsed(action.fileKey);
-                  }}
-                  onContextMenuCapture={(event) => {
-                    const composedPath = event.nativeEvent.composedPath?.() ?? [];
-                    const title = composedPath.find(
-                      (node): node is HTMLElement =>
-                        node instanceof HTMLElement && node.hasAttribute("data-title"),
-                    );
-                    const filePath = title?.textContent;
-                    if (!filePath) return;
-                    event.preventDefault();
-                    const repositoryFile = repositoryFileTarget(filePath);
-                    onFileContextMenu(
-                      repositoryFile?.cwd === undefined
-                        ? {
-                            environmentId: activeThread?.environmentId ?? null,
-                            filePath,
-                            workspaceRoot: activeCwd,
-                            repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
-                          }
-                        : {
-                            environmentId: activeThread?.environmentId ?? null,
-                            filePath: repositoryFile.path,
-                            workspaceRoot: repositoryFile.cwd,
-                          },
-                      event,
-                    );
-                  }}
-                >
-                  <AnnotatableCodeView
-                    key={collapseScopeKey ?? reviewSectionId}
-                    environmentId={activeThread?.environmentId}
-                    projectId={activeThread?.projectId}
-                    viewerRef={attachCodeView}
-                    onScroll={codeViewScroll.onScroll}
-                    codeViewKey={codeViewMountKey}
-                    className="h-full min-h-0 overflow-auto"
-                    files={codeViewFiles}
-                    pendingFiles={pendingFiles}
-                    renderCodeViewFooter={renderLoadingBoundary}
-                    sectionId={reviewSectionId}
-                    sectionTitle={reviewSectionTitle}
-                    composerDraftTarget={composerDraftTarget}
-                    renderHeaderFilenameSuffix={(fileDiff) => {
-                      const path = resolveFileDiffPath(fileDiff);
-                      const state = fileStates.get(path);
-                      return (
-                        <DiffFileHeaderSuffix
-                          filePath={path}
-                          workspaceRoot={activeCwd}
-                          hasStat={fileStats.has(path)}
-                          error={state?.error ?? false}
-                          truncated={state?.truncated ?? false}
-                          onRetry={retry}
-                        />
-                      );
-                    }}
-                    {...(lazySource
-                      ? {
-                          unsafeCSSExtra:
-                            "[data-additions-count], [data-deletions-count] { display: none; }",
-                          renderHeaderMetadata: (fileDiff: FileDiffMetadata) => {
-                            const stat = fileStats.get(resolveFileDiffPath(fileDiff));
-                            return stat ? (
-                              <DiffStatLabel
-                                additions={stat.additions}
-                                deletions={stat.deletions}
-                              />
-                            ) : null;
-                          },
+                {ideViewer ? (
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <IdeDiffFilePane
+                      files={shownFileEntries}
+                      selectedPath={ideFilePath ?? selectedFilePath}
+                      onSelectPath={setIdeFilePath}
+                      loadDiffFiles={currentLoadDiffFiles ? loadDiffFiles : undefined}
+                      oldLabel={selectedGitSource?.baseRef ?? "HEAD"}
+                      newLabel={selectedGitSource?.headRef ?? gt`Local`}
+                      theme={resolvedTheme}
+                      ignoreWhitespace={diffIgnoreWhitespace}
+                      mergeTarget={mergeTarget}
+                      mergeConflicts={mergeConflicts}
+                      editTarget={(fileDiff) => {
+                        // Working-tree and branch diffs read their right side from the
+                        // working tree; a commit's right side is history.
+                        if (
+                          !canWriteFiles ||
+                          !activeThread ||
+                          !activeCwd ||
+                          !selectedGitSource ||
+                          selectedGitSource.kind === "commit" ||
+                          fileDiff.type === "deleted"
+                        ) {
+                          return null;
                         }
-                      : {})}
-                    onFileCollapsedChange={setDiffFileCollapsed}
-                    imagePreviewPath={imagePreviewPath}
-                    renderImagePreview={renderImagePreview}
-                    renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {
-                      return (
-                        <DiffFileCollapseToggle
-                          filePath={resolveFileDiffPath(fileDiff)}
-                          fileKey={fileKey}
-                          collapsed={collapsed}
-                          onToggle={toggleDiffFileCollapsed}
-                          {...(fileDiff.cacheKey?.endsWith(":pending") &&
-                          !collapsedDiffFileKeys.has(fileKey)
-                            ? {
-                                load: () => requestFile(resolveFileDiffPath(fileDiff)),
-                              }
-                            : {})}
-                        />
+                        const relativePath = resolveDiffPathForWorkspace({
+                          filePath: resolveFileDiffPath(fileDiff),
+                          workspaceRoot: activeCwd,
+                          repositoryRoot: diffPathRepositoryRoot,
+                        });
+                        return relativePath
+                          ? {
+                              environmentId: activeThread.environmentId,
+                              cwd: activeCwd,
+                              relativePath,
+                            }
+                          : null;
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className="min-h-0 min-w-0 flex-1"
+                    onClickCapture={(event) => {
+                      const action = getDiffHeaderClickAction(event.nativeEvent);
+                      if (action?.type === "open") openDiffFile(action.filePath);
+                      else if (action?.type === "toggle") toggleDiffFileCollapsed(action.fileKey);
+                    }}
+                    onContextMenuCapture={(event) => {
+                      const composedPath = event.nativeEvent.composedPath?.() ?? [];
+                      const title = composedPath.find(
+                        (node): node is HTMLElement =>
+                          node instanceof HTMLElement && node.hasAttribute("data-title"),
+                      );
+                      const filePath = title?.textContent;
+                      if (!filePath) return;
+                      event.preventDefault();
+                      const repositoryFile = repositoryFileTarget(filePath);
+                      onFileContextMenu(
+                        repositoryFile?.cwd === undefined
+                          ? {
+                              environmentId: activeThread?.environmentId ?? null,
+                              filePath,
+                              workspaceRoot: activeCwd,
+                              repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
+                            }
+                          : {
+                              environmentId: activeThread?.environmentId ?? null,
+                              filePath: repositoryFile.path,
+                              workspaceRoot: repositoryFile.cwd,
+                            },
+                        event,
                       );
                     }}
-                    options={{
-                      diffStyle: diffLayout === "split" ? "split" : "unified",
-                      lineDiffType: "none",
-                      overflow: wordWrap ? "wrap" : "scroll",
-                      theme: diffThemeName,
-                      preferredHighlighter: PREFERRED_HIGHLIGHTER,
-                      themeType: resolvedTheme as DiffThemeType,
-                      stickyHeaders: true,
-                      onPostRender: flushCodeView,
-                      ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
-                    }}
-                  />
-                </div>
-                {fileTreeOpen ? (
+                  >
+                    <AnnotatableCodeView
+                      key={collapseScopeKey ?? reviewSectionId}
+                      environmentId={activeThread?.environmentId}
+                      projectId={activeThread?.projectId}
+                      viewerRef={attachCodeView}
+                      onScroll={codeViewScroll.onScroll}
+                      codeViewKey={codeViewMountKey}
+                      className="h-full min-h-0 overflow-auto"
+                      files={codeViewFiles}
+                      pendingFiles={pendingFiles}
+                      renderCodeViewFooter={renderLoadingBoundary}
+                      sectionId={reviewSectionId}
+                      sectionTitle={reviewSectionTitle}
+                      composerDraftTarget={composerDraftTarget}
+                      renderHeaderFilenameSuffix={(fileDiff) => {
+                        const path = resolveFileDiffPath(fileDiff);
+                        const state = fileStates.get(path);
+                        return (
+                          <DiffFileHeaderSuffix
+                            filePath={path}
+                            workspaceRoot={activeCwd}
+                            hasStat={fileStats.has(path)}
+                            error={state?.error ?? false}
+                            truncated={state?.truncated ?? false}
+                            onRetry={retry}
+                            conflicted={conflictedPaths.has(path)}
+                          />
+                        );
+                      }}
+                      {...(lazySource
+                        ? {
+                            unsafeCSSExtra:
+                              "[data-additions-count], [data-deletions-count] { display: none; }",
+                            renderHeaderMetadata: (fileDiff: FileDiffMetadata) => {
+                              const stat = fileStats.get(resolveFileDiffPath(fileDiff));
+                              return stat ? (
+                                <DiffStatLabel
+                                  additions={stat.additions}
+                                  deletions={stat.deletions}
+                                />
+                              ) : null;
+                            },
+                          }
+                        : {})}
+                      onFileCollapsedChange={setDiffFileCollapsed}
+                      imagePreviewPath={imagePreviewPath}
+                      renderImagePreview={renderImagePreview}
+                      renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {
+                        return (
+                          <DiffFileCollapseToggle
+                            filePath={resolveFileDiffPath(fileDiff)}
+                            fileKey={fileKey}
+                            collapsed={collapsed}
+                            onToggle={toggleDiffFileCollapsed}
+                            {...(fileDiff.cacheKey?.endsWith(":pending") &&
+                            !collapsedDiffFileKeys.has(fileKey)
+                              ? {
+                                  load: () => requestFile(resolveFileDiffPath(fileDiff)),
+                                }
+                              : {})}
+                          />
+                        );
+                      }}
+                      options={{
+                        diffStyle: diffLayout === "split" ? "split" : "unified",
+                        lineDiffType: "none",
+                        overflow: wordWrap ? "wrap" : "scroll",
+                        theme: diffThemeName,
+                        preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                        themeType: resolvedTheme as DiffThemeType,
+                        stickyHeaders: true,
+                        onPostRender: flushCodeView,
+                        ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
+                      }}
+                    />
+                  </div>
+                )}
+                {fileTreeOpen || ideViewer ? (
                   <FileExplorerPane
                     resizable
                     storageKey="t3code:diff-file-tree-width"
@@ -1900,9 +1981,12 @@ export default function DiffPanel({
                     <DiffFileTree
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
-                      selectedPath={selectedFilePath}
+                      selectedPath={
+                        ideViewer ? (ideFilePath ?? selectedFilePath) : selectedFilePath
+                      }
                       revealRequestId={selectedFileRevealRequestId}
-                      onSelectFile={revealDiffFile}
+                      onSelectFile={ideViewer ? setIdeFilePath : revealDiffFile}
+                      conflictedPaths={conflictedPaths}
                     />
                   </FileExplorerPane>
                 ) : null}

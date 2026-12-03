@@ -3603,6 +3603,10 @@ export const layerWsRpc = (
         [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+        [WS_METHODS.reviewGetMergeConflicts]: (input) => review.getMergeConflicts(input),
+        [WS_METHODS.reviewGetMergeConflictFile]: (input) => review.getMergeConflictFile(input),
+        [WS_METHODS.reviewResolveMergeConflict]: (input) =>
+          review.resolveMergeConflict(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>

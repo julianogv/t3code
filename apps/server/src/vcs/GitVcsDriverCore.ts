@@ -35,6 +35,9 @@ import {
   type ReviewBranchCommitsInput,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
+  type ReviewMergeConflictFileInput,
+  type ReviewMergeConflictsInput,
+  type ReviewResolveMergeConflictInput,
   type ReviewDiffPreviewInput,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewSource,
@@ -6195,6 +6198,203 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return canonicalHash === collapsedHash ? collapsed : contents;
   });
 
+  const mergeConflictError = (operation: string, cwd: string, detail: string, cause?: unknown) =>
+    new GitCommandError({
+      operation: `GitVcsDriver.${operation}`,
+      command: "git",
+      cwd,
+      detail,
+      ...(cause === undefined ? {} : { cause }),
+    });
+
+  // Stage reads and writes run from the root, where unmerged paths are repository-relative.
+  const readMergeRepositoryRoot = Effect.fn("readMergeRepositoryRoot")(function* (
+    operation: string,
+    cwd: string,
+  ) {
+    const root = (yield* runGitStdout(`GitVcsDriver.${operation}.repositoryRoot`, cwd, [
+      "rev-parse",
+      "--show-toplevel",
+    ])).replace(/\n$/, "");
+    if (root.length === 0) {
+      return yield* mergeConflictError(
+        operation,
+        cwd,
+        "Could not resolve the Git repository root.",
+      );
+    }
+    return root;
+  });
+
+  const readUnmergedStages = Effect.fn("readUnmergedStages")(function* (
+    operation: string,
+    cwd: string,
+    relativePath: string,
+  ) {
+    const stdout = yield* runGitStdoutWithOptions(
+      `GitVcsDriver.${operation}.stages`,
+      cwd,
+      ["ls-files", "--unmerged", "-z", "--", `:(top,literal)${relativePath}`],
+      { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+    );
+    const stages = new Map<number, { mode: string; sha: string }>();
+    for (const record of stdout.split("\0")) {
+      const match = /^(\d+) ([0-9a-f]+) ([123])\t(.*)$/s.exec(record);
+      if (match && match[4] === relativePath) {
+        stages.set(Number(match[3]), { mode: match[1]!, sha: match[2]! });
+      }
+    }
+    if (stages.size === 0) {
+      return yield* mergeConflictError(
+        operation,
+        cwd,
+        `'${relativePath}' has no unresolved conflict.`,
+      );
+    }
+    // Symlinks and submodules conflict on what they point to, which a text merge cannot resolve.
+    if ([...stages.values()].some((stage) => stage.mode !== "100644" && stage.mode !== "100755")) {
+      return yield* mergeConflictError(operation, cwd, `'${relativePath}' is not a regular file.`);
+    }
+    return stages;
+  });
+
+  const nameCommit = Effect.fn("nameCommit")(function* (cwd: string, revision: string) {
+    const named = yield* executeGit(
+      "GitVcsDriver.getMergeConflicts.name",
+      cwd,
+      [
+        "name-rev",
+        "--name-only",
+        "--no-undefined",
+        "--refs=refs/heads/*",
+        "--refs=refs/remotes/*",
+        revision,
+      ],
+      { allowNonZeroExit: true },
+    );
+    const name = named.stdout.trim();
+    // A name like `feature~2` points past the tip; the commit itself is the clearer label.
+    if (named.exitCode === 0 && name.length > 0 && !/[~^]/.test(name)) {
+      return name.replace(/^remotes\//, "");
+    }
+    return (yield* runGitStdout("GitVcsDriver.getMergeConflicts.subject", cwd, [
+      "log",
+      "-1",
+      "--format=%h %s",
+      revision,
+    ])).trim();
+  });
+
+  const getMergeConflicts = Effect.fn("getMergeConflicts")(function* (
+    input: ReviewMergeConflictsInput,
+  ) {
+    const stdout = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.getMergeConflicts.paths",
+      input.cwd,
+      ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
+      { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+    );
+    const paths = [...new Set(stdout.split("\0").filter((file) => file.length > 0))];
+    const heads = [
+      ["merge", "MERGE_HEAD"],
+      ["rebase", "REBASE_HEAD"],
+      ["cherry-pick", "CHERRY_PICK_HEAD"],
+      ["revert", "REVERT_HEAD"],
+    ] as const;
+    const present = yield* Effect.all(
+      heads.map(([, ref]) =>
+        executeGit(
+          "GitVcsDriver.getMergeConflicts.operation",
+          input.cwd,
+          ["rev-parse", "-q", "--verify", `${ref}^{commit}`],
+          { allowNonZeroExit: true },
+        ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null))),
+      ),
+      { concurrency: "unbounded" },
+    );
+    const index = present.findIndex((sha) => sha !== null);
+    if (index === -1) return { operation: null, oursLabel: "", theirsLabel: "", paths };
+    const [operation] = heads[index]!;
+    const branch = yield* executeGit(
+      "GitVcsDriver.getMergeConflicts.branch",
+      input.cwd,
+      ["symbolic-ref", "--short", "-q", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    const [oursLabel, theirsLabel] = yield* Effect.all([
+      branch.exitCode === 0 ? Effect.succeed(branch.stdout.trim()) : nameCommit(input.cwd, "HEAD"),
+      nameCommit(input.cwd, present[index]!),
+    ]);
+    return { operation, oursLabel, theirsLabel, paths };
+  });
+
+  const getMergeConflictFile = Effect.fn("getMergeConflictFile")(function* (
+    input: ReviewMergeConflictFileInput,
+  ) {
+    const root = yield* readMergeRepositoryRoot("getMergeConflictFile", input.cwd);
+    const stages = yield* readUnmergedStages("getMergeConflictFile", root, input.path);
+    const readStage = (stage: number) => {
+      const entry = stages.get(stage);
+      if (!entry) return Effect.succeed(null);
+      // --filters applies the same EOL and smudge conversion the working-tree file gets.
+      return executeGit(
+        "GitVcsDriver.getMergeConflictFile.blob",
+        root,
+        ["cat-file", "--filters", `--path=${input.path}`, entry.sha],
+        { maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES },
+      ).pipe(
+        Effect.flatMap((result) =>
+          result.stdout.includes("\0")
+            ? Effect.fail(
+                mergeConflictError(
+                  "getMergeConflictFile",
+                  input.cwd,
+                  `Cannot merge binary file '${input.path}'.`,
+                ),
+              )
+            : Effect.succeed(result.stdout),
+        ),
+      );
+    };
+    const [base, ours, theirs] = yield* Effect.all([readStage(1), readStage(2), readStage(3)], {
+      concurrency: 3,
+    });
+    return { base, ours, theirs };
+  });
+
+  const resolveMergeConflict = Effect.fn("resolveMergeConflict")(function* (
+    input: ReviewResolveMergeConflictInput,
+  ) {
+    const root = yield* readMergeRepositoryRoot("resolveMergeConflict", input.cwd);
+    // Only an unmerged regular file may be written, which also keeps the path inside the repository.
+    yield* readUnmergedStages("resolveMergeConflict", root, input.path);
+    const target = path.join(root, input.path);
+    if (!isPathWithinRoot(root, target)) {
+      return yield* mergeConflictError(
+        "resolveMergeConflict",
+        input.cwd,
+        "Could not resolve the conflicted file inside the repository.",
+      );
+    }
+    yield* fileSystem
+      .writeFileString(target, input.contents)
+      .pipe(
+        Effect.mapError((cause) =>
+          mergeConflictError(
+            "resolveMergeConflict",
+            input.cwd,
+            `Could not write '${input.path}'.`,
+            cause,
+          ),
+        ),
+      );
+    yield* runGit("GitVcsDriver.resolveMergeConflict.add", root, [
+      "add",
+      "--",
+      `:(top,literal)${input.path}`,
+    ]);
+  });
+
   const getReviewDiffFileContents = Effect.fn("getReviewDiffFileContents")(function* (
     input: ReviewDiffFileContentsInput,
   ) {
@@ -8409,6 +8609,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
+    getMergeConflicts,
+    getMergeConflictFile,
+    resolveMergeConflict,
     readConfigValue,
     readBranchBase,
     resolveBranchName,

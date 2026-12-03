@@ -167,5 +167,25 @@ export function createReviewEnvironmentAtoms<R, E>(
           ]),
       },
     }),
+    mergeConflicts: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:merge-conflicts",
+      tag: WS_METHODS.reviewGetMergeConflicts,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd]),
+      },
+    }),
+    mergeConflictFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:merge-conflict-file",
+      tag: WS_METHODS.reviewGetMergeConflictFile,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd, input.path]),
+      },
+    }),
+    resolveMergeConflict: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:resolve-merge-conflict",
+      tag: WS_METHODS.reviewResolveMergeConflict,
+    }),
   };
 }

@@ -40,6 +40,8 @@ interface DiffFileTreeProps {
   readonly headerAccessory?: ReactNode;
   readonly footer?: ReactNode;
   readonly className?: string;
+  /** Unmerged files, flagged until their conflict is resolved. */
+  readonly conflictedPaths?: ReadonlySet<string>;
 }
 
 export function DiffFileTree({
@@ -51,6 +53,7 @@ export function DiffFileTree({
   headerAccessory,
   footer,
   className,
+  conflictedPaths,
 }: DiffFileTreeProps) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
@@ -74,6 +77,9 @@ export function DiffFileTree({
     status: entry.status,
   }));
   const syncingSelectionRef = useRef(false);
+  const conflictLabel = gt({ context: "badge on a file with merge conflicts" })`Conflict`;
+  // The tree model keeps its first options, so the decoration reads current values from here.
+  const conflictDecorationRef = useRef({ modelPaths: new Set<string>(), label: conflictLabel });
   const handledRevealRef = useRef<{
     path: string;
     revealRequestId: number;
@@ -96,6 +102,12 @@ export function DiffFileTree({
     icons,
     onSelectionChange: handleSelectionChange,
     paths: [],
+    renderRowDecoration: ({ item }) => {
+      const { modelPaths: conflicted, label } = conflictDecorationRef.current;
+      return item.kind === "file" && conflicted.has(item.path)
+        ? { text: label, title: label, parts: [{ text: label, color: "var(--destructive)" }] }
+        : null;
+    },
     search: false,
     sort: ordering.sort,
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
@@ -104,6 +116,17 @@ export function DiffFileTree({
     (listener) => subscribeOncePerTask(model, listener),
     () => areAllDirectoriesExpanded(model, directoryPaths),
   );
+
+  const conflictKey = [...(conflictedPaths ?? [])].sort().join("\0");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when conflicted files change
+  useEffect(() => {
+    const paths = conflictKey ? conflictKey.split("\0") : [];
+    conflictDecorationRef.current = {
+      modelPaths: new Set(paths.map((path) => presented.modelPath(path))),
+      label: conflictLabel,
+    };
+    model.setComposition(model.getComposition());
+  }, [conflictKey, conflictLabel, model, presented]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the icon set into the imperative Pierre file tree model
   useEffect(() => {

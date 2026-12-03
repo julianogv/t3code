@@ -15,6 +15,11 @@ import {
   type ReviewDiffPreviewError,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
+  type ReviewMergeConflictFileInput,
+  type ReviewMergeConflictFileResult,
+  type ReviewMergeConflictsInput,
+  type ReviewMergeConflictsResult,
+  type ReviewResolveMergeConflictInput,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
@@ -26,6 +31,9 @@ const WORKSPACE_BOUND_SUBJECTS = {
   "ReviewService.getBranchCommits": "commit list",
   "ReviewService.getDiffPreview": "diff preview",
   "ReviewService.getDiffFileContents": "diff file contents",
+  "ReviewService.getMergeConflicts": "merge conflicts",
+  "ReviewService.getMergeConflictFile": "merge conflict file",
+  "ReviewService.resolveMergeConflict": "merge conflict resolution",
 } as const;
 
 export class ReviewService extends Context.Service<
@@ -40,6 +48,15 @@ export class ReviewService extends Context.Service<
     readonly getDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, ReviewDiffPreviewError>;
+    readonly getMergeConflicts: (
+      input: ReviewMergeConflictsInput,
+    ) => Effect.Effect<ReviewMergeConflictsResult, ReviewDiffPreviewError>;
+    readonly getMergeConflictFile: (
+      input: ReviewMergeConflictFileInput,
+    ) => Effect.Effect<ReviewMergeConflictFileResult, ReviewDiffPreviewError>;
+    readonly resolveMergeConflict: (
+      input: ReviewResolveMergeConflictInput,
+    ) => Effect.Effect<void, ReviewDiffPreviewError>;
   }
 >()("t3/review/ReviewService") {}
 
@@ -144,10 +161,53 @@ export const make = Effect.gen(function* () {
     return yield* git.getReviewDiffFileContents(input);
   });
 
+  const requireGit = Effect.fn("ReviewService.requireGit")(function* (
+    operation: keyof typeof WORKSPACE_BOUND_SUBJECTS,
+    cwd: string,
+  ) {
+    yield* assertWorkspaceBoundCwd(operation, cwd);
+    const handle = yield* vcsRegistry.detect({ cwd, requestedKind: "auto" });
+    if (handle?.kind !== "git") {
+      return yield* new VcsUnsupportedOperationError({
+        operation,
+        kind: handle?.kind ?? "unknown",
+        detail: "Merge conflict resolution requires a Git repository.",
+      });
+    }
+  });
+
+  const getMergeConflicts: ReviewService["Service"]["getMergeConflicts"] = Effect.fn(
+    "ReviewService.getMergeConflicts",
+  )(function* (input) {
+    yield* assertWorkspaceBoundCwd("ReviewService.getMergeConflicts", input.cwd);
+    const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+    if (handle?.kind !== "git") {
+      return { operation: null, oursLabel: "", theirsLabel: "", paths: [] };
+    }
+    return yield* git.getMergeConflicts(input);
+  });
+
+  const getMergeConflictFile: ReviewService["Service"]["getMergeConflictFile"] = Effect.fn(
+    "ReviewService.getMergeConflictFile",
+  )(function* (input) {
+    yield* requireGit("ReviewService.getMergeConflictFile", input.cwd);
+    return yield* git.getMergeConflictFile(input);
+  });
+
+  const resolveMergeConflict: ReviewService["Service"]["resolveMergeConflict"] = Effect.fn(
+    "ReviewService.resolveMergeConflict",
+  )(function* (input) {
+    yield* requireGit("ReviewService.resolveMergeConflict", input.cwd);
+    return yield* git.resolveMergeConflict(input);
+  });
+
   return ReviewService.of({
     getBranchCommits,
     getDiffPreview,
     getDiffFileContents,
+    getMergeConflicts,
+    getMergeConflictFile,
+    resolveMergeConflict,
   });
 });
 

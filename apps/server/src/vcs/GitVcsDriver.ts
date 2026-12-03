@@ -31,6 +31,11 @@ import {
   type ReviewDiffPreviewResult,
   type ReviewDiffFileContentsInput,
   type ReviewDiffFileContentsResult,
+  type ReviewMergeConflictFileInput,
+  type ReviewMergeConflictFileResult,
+  type ReviewMergeConflictsInput,
+  type ReviewMergeConflictsResult,
+  type ReviewResolveMergeConflictInput,
   type VcsInitInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
@@ -492,6 +497,16 @@ export class GitVcsDriver extends Context.Service<
     readonly getReviewDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, GitCommandError>;
+    readonly getMergeConflicts: (
+      input: ReviewMergeConflictsInput,
+    ) => Effect.Effect<ReviewMergeConflictsResult, GitCommandError>;
+    readonly getMergeConflictFile: (
+      input: ReviewMergeConflictFileInput,
+    ) => Effect.Effect<ReviewMergeConflictFileResult, GitCommandError>;
+    /** Writes the resolved contents and stages the path, marking the conflict resolved. */
+    readonly resolveMergeConflict: (
+      input: ReviewResolveMergeConflictInput,
+    ) => Effect.Effect<void, GitCommandError>;
     readonly readConfigValue: (
       cwd: string,
       key: string,

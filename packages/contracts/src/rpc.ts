@@ -190,6 +190,11 @@ import {
   ReviewBranchCommitsResult,
   ReviewDiffFileContentsInput,
   ReviewDiffFileContentsResult,
+  ReviewMergeConflictFileInput,
+  ReviewMergeConflictFileResult,
+  ReviewMergeConflictsInput,
+  ReviewMergeConflictsResult,
+  ReviewResolveMergeConflictInput,
   ReviewDiffPreviewError,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
@@ -575,6 +580,9 @@ export const WS_METHODS = {
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
   reviewGetDiffFileContents: "review.getDiffFileContents",
+  reviewGetMergeConflicts: "review.getMergeConflicts",
+  reviewGetMergeConflictFile: "review.getMergeConflictFile",
+  reviewResolveMergeConflict: "review.resolveMergeConflict",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2066,6 +2074,23 @@ const WsReviewGetDiffFileContentsRpc = Rpc.make(WS_METHODS.reviewGetDiffFileCont
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsReviewGetMergeConflictsRpc = Rpc.make(WS_METHODS.reviewGetMergeConflicts, {
+  payload: ReviewMergeConflictsInput,
+  success: ReviewMergeConflictsResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
+const WsReviewGetMergeConflictFileRpc = Rpc.make(WS_METHODS.reviewGetMergeConflictFile, {
+  payload: ReviewMergeConflictFileInput,
+  success: ReviewMergeConflictFileResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
+const WsReviewResolveMergeConflictRpc = Rpc.make(WS_METHODS.reviewResolveMergeConflict, {
+  payload: ReviewResolveMergeConflictInput,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2824,6 +2849,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,
+  WsReviewGetMergeConflictsRpc,
+  WsReviewGetMergeConflictFileRpc,
+  WsReviewResolveMergeConflictRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
