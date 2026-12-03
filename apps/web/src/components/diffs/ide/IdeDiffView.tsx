@@ -5,9 +5,9 @@ import {
   Suspense,
   use,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
   type UIEvent,
 } from "react";
@@ -37,6 +37,7 @@ import {
   PALETTES,
   TAB_SIZE,
   tokenizeLines,
+  useDifferenceNavigationKeys,
   type LineTokens,
   type PaneRegion,
   type PaneScroll,
@@ -97,6 +98,7 @@ function IdeDiffSurface({
   const gt = useGT();
   const palette = PALETTES[theme];
   const editable = onNewTextChange !== undefined;
+  const containerRef = useRef<HTMLDivElement>(null);
   const oldScrollerRef = useRef<HTMLDivElement>(null);
   const newScrollerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -205,12 +207,16 @@ function IdeDiffSurface({
     return -1;
   })();
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "F7") return;
-    event.preventDefault();
-    const index = event.shiftKey ? previousBlockIndex : nextBlockIndex;
+  useDifferenceNavigationKeys(containerRef, (direction) => {
+    const index = direction === "previous" ? previousBlockIndex : nextBlockIndex;
     if (index >= 0) revealBlock(index);
-  };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the file at its first difference; later edits must not jump back
+  useLayoutEffect(() => {
+    revealBlock(0);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Runs once per opened file; edits must not jump back to the first difference.
+  }, []);
 
   const differenceCount = model.blocks.length;
   const blockKey = (block: IdeDiffBlock) => `${block.oldStart}-${block.newStart}`;
@@ -245,8 +251,8 @@ function IdeDiffSurface({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-(--code-background) text-(--code-foreground) outline-none [--code-background:var(--background)] [--code-foreground:var(--foreground)]"
+      ref={containerRef}
       tabIndex={-1}
-      onKeyDown={onKeyDown}
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-2">
         {toolbarStart}

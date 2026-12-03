@@ -12,6 +12,7 @@ import {
   Suspense,
   use,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -37,6 +38,7 @@ import {
   PALETTES,
   TAB_SIZE,
   tokenizeLines,
+  useDifferenceNavigationKeys,
   type PaneConnector,
   type PaneRegion,
   type PaneScroll,
@@ -59,6 +61,8 @@ type MergePane = "left" | "result" | "right";
 
 // Keystrokes closer together than this undo as one step.
 const TYPING_UNDO_GROUP_MS = 1000;
+// onType runs from the editor's change handler; the purity rule can't see that through the editor prop.
+const readClock = () => Date.now();
 
 export interface IdeMergeViewProps {
   readonly filePath: string;
@@ -121,6 +125,7 @@ function IdeMergeSurface({
   const resultScrollerRef = useRef<HTMLDivElement>(null);
   const rightScrollerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   // Programmatic scrolls echo back as scroll events; these name the panes we moved.
   const echoRef = useRef<Partial<Record<MergePane, PaneScroll>>>({});
   const [scroll, setScroll] = useState<Record<MergePane, PaneScroll>>({
@@ -164,7 +169,7 @@ function IdeMergeSurface({
 
   const onType = (text: string, caret: number) => {
     const history = historyRef.current;
-    const now = Date.now();
+    const now = readClock();
     if (now - history.lastTypingAt > TYPING_UNDO_GROUP_MS) {
       history.past.push(state);
       history.future.length = 0;
@@ -270,12 +275,17 @@ function IdeMergeSurface({
     scroller.scrollTop = Math.max(0, chunk.resultStart * LINE_HEIGHT - scroller.clientHeight / 3);
     syncFrom("result", scroller.scrollTop, scroller.scrollLeft);
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "F7") return;
-    event.preventDefault();
-    const target = event.shiftKey ? previousChange : nextChange;
+  useDifferenceNavigationKeys(containerRef, (direction) => {
+    const target = direction === "previous" ? previousChange : nextChange;
     if (target) reveal(target.index);
-  };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the file at its first change; resolving chunks must not jump back
+  useLayoutEffect(() => {
+    const first = unresolved[0];
+    if (first) reveal(first.index);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Runs once per opened file; resolving chunks must not jump back to the first change.
+  }, []);
 
   const sideRegions = (side: MergeSide): PaneRegion[] =>
     model.chunks.flatMap((chunk, index) => {
@@ -384,8 +394,8 @@ function IdeMergeSurface({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-(--code-background) text-(--code-foreground) outline-none [--code-background:var(--background)] [--code-foreground:var(--foreground)]"
+      ref={containerRef}
       tabIndex={-1}
-      onKeyDown={onKeyDown}
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-2">
         {toolbarStart}

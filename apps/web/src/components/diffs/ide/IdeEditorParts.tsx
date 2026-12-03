@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import {
+  useEffect,
   useRef,
   type ChangeEvent,
   type CSSProperties,
@@ -11,6 +12,7 @@ import {
 } from "react";
 
 import type { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
@@ -18,6 +20,36 @@ import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import type { IdeDiffBlockKind, IdeWordRange } from "./ideDiff.logic";
 
 export const LINE_HEIGHT = 20;
+
+const isEditableTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.closest("input, textarea, select") !== null);
+
+/**
+ * F7 / Shift+F7 move between differences, as in JetBrains IDEs. Listens on the document so the
+ * keys work right after a file opens from the tree, while focus is still outside the view.
+ */
+export function useDifferenceNavigationKeys(
+  containerRef: RefObject<HTMLElement | null>,
+  onNavigate: (direction: "next" | "previous") => void,
+) {
+  const navigate = useStableCallback(onNavigate);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keydown so F7 works without focus inside the view
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "F7" || event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const container = containerRef.current;
+      if (!container?.checkVisibility()) return;
+      const inside = event.target instanceof Node && container.contains(event.target);
+      if (!inside && isEditableTarget(event.target)) return;
+      event.preventDefault();
+      navigate(event.shiftKey ? "previous" : "next");
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [containerRef, navigate]);
+}
 const OVERSCAN_LINES = 20;
 export const DIVIDER_WIDTH = 24;
 const SCROLLBAR_WIDTH = 12;
