@@ -1,6 +1,45 @@
+import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseStatusLineAnsi } from "./ClaudeStatusLine.logic";
+import { parseStatusLineAnsi, resolveStatusLineEffort } from "./ClaudeStatusLine.logic";
+
+const instanceId = ProviderInstanceId.make("claudeAgent");
+const models: ReadonlyArray<ServerProviderModel> = [
+  {
+    slug: "claude-opus-5-5",
+    name: "Opus 5.5",
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    },
+  },
+];
+
+describe("resolveStatusLineEffort", () => {
+  it("reports the thread's chosen effort over the model default", () => {
+    const selection = createModelSelection(instanceId, "claude-opus-5-5", [
+      { id: "effort", value: "high" },
+    ]);
+    expect(resolveStatusLineEffort(selection, models, null)).toBe("high");
+  });
+
+  it("falls back to the model default when the thread chose none", () => {
+    const selection = createModelSelection(instanceId, "claude-opus-5-5");
+    expect(resolveStatusLineEffort(selection, models, null)).toBe("medium");
+  });
+});
 
 describe("parseStatusLineAnsi", () => {
   it("maps SGR colours and weights onto spans and drops other escapes", () => {

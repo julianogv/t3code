@@ -27,6 +27,7 @@ const ClaudeStatusLineSettings = Schema.Struct({
       command: Schema.String,
     }),
   ),
+  outputStyle: Schema.optional(Schema.String),
 });
 const decodeClaudeSettings = Schema.decodeUnknownOption(
   Schema.fromJsonString(ClaudeStatusLineSettings),
@@ -72,6 +73,7 @@ const toRateLimits = (limits: ServerProviderUsageLimits | undefined) => {
 const toClaudeStatusLinePayload = (
   input: StatusLineRenderInput,
   usageLimits: ServerProviderUsageLimits | undefined,
+  outputStyle: string,
 ) => {
   const rateLimits = toRateLimits(usageLimits);
   const contextWindow = input.contextWindow;
@@ -87,7 +89,7 @@ const toClaudeStatusLinePayload = (
     model: { id: input.model.id, display_name: input.model.displayName },
     workspace: { current_dir: input.cwd, project_dir: input.projectDir ?? input.cwd },
     version: "t3code",
-    output_style: { name: "default" },
+    output_style: { name: outputStyle },
     effort: input.effort === undefined ? null : { level: input.effort },
     cost: {
       total_cost_usd: input.costUsd ?? 0,
@@ -134,7 +136,7 @@ const make = Effect.gen(function* StatusLineMake() {
 
   // Only user-level settings: a project's .claude/settings.json would let any opened repo pick
   // the command this RPC runs.
-  const readCommand = Effect.fn("StatusLine.readCommand")(function* (
+  const readClaudeSettings = Effect.fn("StatusLine.readClaudeSettings")(function* (
     instanceId: ProviderInstanceId | undefined,
   ) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.option);
@@ -158,14 +160,22 @@ const make = Effect.gen(function* StatusLineMake() {
     const raw = yield* fileSystem
       .readFileString(path.join(claudeHome, "settings.json"))
       .pipe(Effect.option);
-    return Option.flatMap(raw, decodeClaudeSettings).pipe(
-      Option.flatMapNullishOr((settings) => settings.statusLine?.command.trim()),
-      Option.filter((command) => command.length > 0),
-    );
+    const claudeSettings = Option.flatMap(raw, decodeClaudeSettings);
+    return {
+      command: claudeSettings.pipe(
+        Option.flatMapNullishOr((settings) => settings.statusLine?.command.trim()),
+        Option.filter((command) => command.length > 0),
+      ),
+      outputStyle: claudeSettings.pipe(
+        Option.flatMapNullishOr((settings) => settings.outputStyle?.trim()),
+        Option.filter((style) => style.length > 0),
+        Option.getOrElse(() => "default"),
+      ),
+    };
   });
 
   const render = Effect.fn("StatusLine.render")(function* (input: StatusLineRenderInput) {
-    const command = yield* readCommand(input.providerInstanceId);
+    const { command, outputStyle } = yield* readClaudeSettings(input.providerInstanceId);
     if (Option.isNone(command)) {
       return { configured: false, lines: [] } satisfies StatusLineRenderResult;
     }
@@ -178,7 +188,7 @@ const make = Effect.gen(function* StatusLineMake() {
       .run({
         ...shell,
         cwd: input.cwd,
-        stdin: encodeJson(toClaudeStatusLinePayload(input, usageLimits)),
+        stdin: encodeJson(toClaudeStatusLinePayload(input, usageLimits, outputStyle)),
         stdinOptional: true,
         timeout: STATUS_LINE_TIMEOUT,
         timeoutBehavior: "timedOutResult",

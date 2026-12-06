@@ -112,6 +112,22 @@ describe("StatusLine.render", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect("passes the outputStyle from settings.json as output_style", () =>
+    Effect.gen(function* () {
+      const root = yield* withClaudeConfig(
+        `{"outputStyle":"Concise","statusLine":{"type":"command","command":"cat"}}`,
+        null,
+      );
+      const result = yield* (yield* StatusLine.StatusLine).render(input(root));
+
+      assert.deepStrictEqual(
+        JSON.parse(result.lines[0] ?? "{}").output_style,
+        { name: "Concise" },
+        "Expected the user's Claude output style instead of the default",
+      );
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("reports unconfigured when settings.json has no statusLine", () =>
     Effect.gen(function* () {
       const root = yield* withClaudeConfig(`{"model":"opus"}`, null);

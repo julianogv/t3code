@@ -4,7 +4,7 @@ import type {
   ServerProviderModel,
   StatusLineRenderInput,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { getProviderOptionCurrentValue, getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 
@@ -138,9 +138,12 @@ export function resolveStatusLineEffort(
   reportedSelection: ModelSelection | null | undefined,
 ): string | undefined {
   if (!selection) return undefined;
-  const descriptor = models
-    .find((model) => model.slug === selection.model)
-    ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "effort");
+  const caps = models.find((model) => model.slug === selection.model)?.capabilities;
+  const descriptor = caps
+    ? getProviderOptionDescriptors({ caps, selections: selection.options }).find(
+        (candidate) => candidate.id === "effort",
+      )
+    : undefined;
   const value = descriptor
     ? getProviderOptionCurrentValue(descriptor, selection, reportedSelection)
     : selection.options?.find((option) => option.id === "effort")?.value;
