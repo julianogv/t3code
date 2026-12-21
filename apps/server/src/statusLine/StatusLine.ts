@@ -189,7 +189,6 @@ const make = Effect.gen(function* StatusLineMake() {
         ...shell,
         cwd: input.cwd,
         stdin: encodeJson(toClaudeStatusLinePayload(input, usageLimits, outputStyle)),
-        stdinOptional: true,
         timeout: STATUS_LINE_TIMEOUT,
         timeoutBehavior: "timedOutResult",
         maxOutputBytes: STATUS_LINE_MAX_OUTPUT_BYTES,
