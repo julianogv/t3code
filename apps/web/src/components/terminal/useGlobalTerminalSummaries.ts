@@ -1,8 +1,6 @@
-import {
-  AuthTerminalReadScope,
-  type EnvironmentId,
-  type TerminalSummary,
-} from "@t3tools/contracts";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TerminalSummary } from "@t3tools/contracts/terminal";
 
 import { GLOBAL_TERMINALS_THREAD_ID } from "../../globalTerminalsStore";
 import { useEnvironmentQuery } from "../../state/query";

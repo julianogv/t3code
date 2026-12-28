@@ -1,10 +1,7 @@
-import {
-  ClaudeSettings,
-  type ProviderInstanceId,
-  type ServerProviderUsageLimits,
-  type StatusLineRenderInput,
-  type StatusLineRenderResult,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { StatusLineRenderInput, StatusLineRenderResult } from "@t3tools/contracts/statusLine";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

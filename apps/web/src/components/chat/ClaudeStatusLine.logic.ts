@@ -1,9 +1,7 @@
-import type {
-  ModelSelection,
-  ProviderInstanceId,
-  ServerProviderModel,
-  StatusLineRenderInput,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { StatusLineRenderInput } from "@t3tools/contracts/statusLine";
 import { getProviderOptionCurrentValue, getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";

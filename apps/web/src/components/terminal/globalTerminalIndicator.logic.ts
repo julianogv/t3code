@@ -1,4 +1,4 @@
-import type { TerminalSummary } from "@t3tools/contracts";
+import type { TerminalSummary } from "@t3tools/contracts/terminal";
 
 import { type GlobalTerminalRunState, globalTerminalRunState } from "./useGlobalTerminalSummaries";
 

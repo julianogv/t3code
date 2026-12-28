@@ -1,10 +1,7 @@
-import type {
-  EnvironmentId,
-  StatusLineRenderInput,
-  StatusLineRenderResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { StatusLineRenderInput, StatusLineRenderResult } from "@t3tools/contracts/statusLine";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { memo, useState } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

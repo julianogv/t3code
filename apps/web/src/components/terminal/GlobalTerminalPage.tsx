@@ -1,8 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
+import { T, useGT, Var } from "gt-react";
 import { PencilIcon, PlayIcon, RotateCwIcon, SquareIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -40,9 +42,11 @@ export function GlobalTerminalPage({ terminalId }: { terminalId: string }) {
           <WorkspacePageHeader electron={isElectron} />
           <Empty className="flex-1">
             <EmptyHeader className="max-w-md">
-              <EmptyTitle>Terminal not found</EmptyTitle>
+              <EmptyTitle>
+                <T>Terminal not found</T>
+              </EmptyTitle>
               <EmptyDescription>
-                It was removed, or it was created in another browser.
+                <T>It was removed, or it was created in another browser.</T>
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -61,6 +65,7 @@ function GlobalTerminalView({
   terminal: GlobalTerminalDefinition;
   environmentId: EnvironmentId;
 }) {
+  const gt = useGT();
   const navigate = useNavigate();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [advancedTypography] = useLocalStorage(
@@ -104,23 +109,23 @@ function GlobalTerminalView({
             <>
               <Button size="xs" variant="ghost" disabled={!canOperate} onClick={() => void start()}>
                 <RotateCwIcon aria-hidden />
-                Restart
+                <T context="verb, restarts a terminal">Restart</T>
               </Button>
               <Button size="xs" variant="ghost" disabled={!canOperate} onClick={() => void stop()}>
                 <SquareIcon aria-hidden />
-                Stop
+                <T context="verb, stops a terminal">Stop</T>
               </Button>
             </>
           ) : (
             <Button size="xs" variant="ghost" disabled={!canOperate} onClick={() => void start()}>
               <PlayIcon aria-hidden />
-              Start
+              <T context="verb, starts a terminal">Start</T>
             </Button>
           )}
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="Edit terminal"
+            aria-label={gt`Edit terminal`}
             onClick={() => setEditing(true)}
           >
             <PencilIcon aria-hidden />
@@ -128,7 +133,7 @@ function GlobalTerminalView({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="Delete terminal"
+            aria-label={gt`Delete terminal`}
             onClick={() => void remove()}
           >
             <Trash2Icon aria-hidden />
@@ -154,22 +159,39 @@ function GlobalTerminalView({
           <Empty className="h-full">
             <EmptyHeader className="max-w-md">
               <EmptyTitle>
-                {runState === "exited" ? "The process exited" : "This terminal is not running"}
+                {runState === "exited" ? (
+                  <T>The process exited</T>
+                ) : (
+                  <T>This terminal is not running</T>
+                )}
               </EmptyTitle>
               <EmptyDescription>
-                Starts a shell in <code className="font-mono">{terminal.cwd}</code>
                 {terminal.command ? (
-                  <>
-                    {" "}
-                    and runs <code className="font-mono">{terminal.command}</code>
-                  </>
-                ) : null}
-                .
+                  <T>
+                    Starts a shell in{" "}
+                    <code className="font-mono">
+                      <Var>{terminal.cwd}</Var>
+                    </code>{" "}
+                    and runs{" "}
+                    <code className="font-mono">
+                      <Var>{terminal.command}</Var>
+                    </code>
+                    .
+                  </T>
+                ) : (
+                  <T>
+                    Starts a shell in{" "}
+                    <code className="font-mono">
+                      <Var>{terminal.cwd}</Var>
+                    </code>
+                    .
+                  </T>
+                )}
               </EmptyDescription>
               <div className="mt-5 flex justify-center">
                 <Button size="sm" disabled={!canOperate} onClick={() => void start()}>
                   <PlayIcon aria-hidden />
-                  Start
+                  <T context="verb, starts a terminal">Start</T>
                 </Button>
               </div>
             </EmptyHeader>

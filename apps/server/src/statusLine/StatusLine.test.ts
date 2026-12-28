@@ -1,15 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type StatusLineRenderInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { StatusLineRenderInput } from "@t3tools/contracts/statusLine";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
@@ -26,7 +25,7 @@ const makeTestLayer = (
     Layer.provide(ProcessRunner.layer),
     Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(
-      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: () =>
           Effect.succeed(
             usageLimits === undefined
@@ -35,6 +34,10 @@ const makeTestLayer = (
                   snapshot: { getSnapshot: Effect.succeed({ usageLimits } as ServerProvider) },
                 } as ProviderInstance),
           ),
+        listInstances: Effect.succeed([]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.empty,
+        subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
       }),
     ),
     Layer.provideMerge(NodeServices.layer),

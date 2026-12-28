@@ -1,5 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ReviewMergeConflictsResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewMergeConflictsResult } from "@t3tools/contracts/review";
 import { useGT } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
